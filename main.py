@@ -189,7 +189,6 @@ async def execute_task_endpoint(task: Task):
 async def chain_tasks(chained: ChainedTask):
     """
     Task Chaining — output of one task becomes input of the next.
-    Similar to pipeline execution in AI Workflow Pipeline Builder.
     """
     chain_id = str(uuid.uuid4())
     started_at = datetime.now().isoformat()
