@@ -40,8 +40,16 @@ def test_recovers_when_a_later_attempt_works(client, fake_http):
     assert r.json()["result"]["output"] == {"ok": True}
 
 
-@pytest.mark.xfail(strict=True, reason="BUG: retry_count 0 is accepted, the task never runs, "
-                                        "and the error says 'Last error: None'. Should be rejected (422).")
 def test_retry_count_zero_is_rejected(client):
     r = client.post("/tasks/execute", json=task("email", retry_count=0))
+    assert r.status_code == 422
+
+
+@pytest.mark.parametrize("bad", [-1, 11])
+def test_retry_count_out_of_range_is_rejected(client, bad):
+    assert client.post("/tasks/execute", json=task("email", retry_count=bad)).status_code == 422
+
+
+def test_negative_delay_is_rejected(client):
+    r = client.post("/tasks/schedule", json={"task": task("email"), "delay_seconds": -5})
     assert r.status_code == 422

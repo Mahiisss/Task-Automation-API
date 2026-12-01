@@ -48,9 +48,6 @@ def test_chain_is_logged(client):
     assert client.get(f"/tasks/logs/{body['chain_id']}").status_code == 200
 
 
-@pytest.mark.xfail(strict=True, reason="BUG: the previous step's output overrides the next task's own "
-                                        "payload. Step 2's 'multiply, b=10' is replaced by step 1's "
-                                        "'add, a=2, b=3', so the chain returns 5 instead of 50.")
 def test_chain_math_keeps_each_steps_own_settings(client):
     body = client.post("/tasks/chain", json={"tasks": [
         task("math", operation="add", a=2, b=3),
@@ -147,3 +144,21 @@ def test_webhook_failure_is_logged(client):
 
 def test_webhook_needs_url(client):
     assert client.post("/webhook/trigger", json={"task": task("email")}).status_code == 422
+
+
+def test_chain_math_uses_previous_result_when_a_is_missing(client):
+    body = client.post("/tasks/chain", json={"tasks": [
+        task("math", operation="add", a=2, b=3),
+        task("math", operation="subtract", b=1),
+        task("math", operation="divide", b=2),
+    ]}).json()
+    assert body["final_output"]["result"] == 2
+
+
+def test_chain_and_batch_have_overall_status(client):
+    ok_chain = client.post("/tasks/chain", json={"tasks": [task("email")]}).json()
+    bad_chain = client.post("/tasks/chain", json={"tasks": [task("unknown", retry_count=1)]}).json()
+    ok_batch = client.post("/tasks/batch", json={"tasks": [task("email")]}).json()
+    bad_batch = client.post("/tasks/batch", json={"tasks": [task("email"), task("unknown", retry_count=1)]}).json()
+    assert ok_chain["status"] == "success" and bad_chain["status"] == "failed"
+    assert ok_batch["status"] == "success" and bad_batch["status"] == "failed"

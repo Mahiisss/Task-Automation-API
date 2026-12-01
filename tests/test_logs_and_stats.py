@@ -42,9 +42,6 @@ def test_stats_for_single_tasks(client):
     assert stats["task_type_breakdown"]["unknown"]["failed"] == 1
 
 
-@pytest.mark.xfail(strict=True, reason="BUG: chain and batch logs have no 'status' field, so /tasks/stats "
-                                        "counts a fully successful chain and batch as neither success nor "
-                                        "failure (0% success rate), and the breakdown marks them as failed.")
 def test_stats_count_successful_chain_and_batch(client):
     client.post("/tasks/chain", json={"tasks": [task("email")]})
     client.post("/tasks/batch", json={"tasks": [task("email")]})
@@ -52,3 +49,15 @@ def test_stats_count_successful_chain_and_batch(client):
     assert stats["successful"] + stats["failed"] == stats["total_tasks"]
     assert stats["task_type_breakdown"]["chain"]["failed"] == 0
     assert stats["task_type_breakdown"]["batch"]["failed"] == 0
+
+
+def test_stats_mixed_everything(client):
+    client.post("/tasks/execute", json=task("email"))
+    client.post("/tasks/chain", json={"tasks": [task("unknown", retry_count=1)]})
+    client.post("/tasks/batch", json={"tasks": [task("email"), task("math", a=1)]})
+    stats = client.get("/tasks/stats").json()
+    assert stats["total_tasks"] == 3
+    assert stats["successful"] == 2
+    assert stats["failed"] == 1
+    assert stats["success_rate"] == "66.67%"
+    assert stats["task_type_breakdown"]["chain"] == {"total": 1, "successful": 0, "failed": 1}

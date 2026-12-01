@@ -1,6 +1,6 @@
 from fastapi import FastAPI, HTTPException, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Any, Dict, List, Optional
 import httpx
 import asyncio
@@ -25,7 +25,7 @@ task_logs: Dict[str, Any] = {}
 class Task(BaseModel):
     task_type: str
     payload: Dict[str, Any]
-    retry_count: int = 3
+    retry_count: int = Field(3, ge=1, le=10)
 
 
 class WebhookTrigger(BaseModel):
@@ -46,7 +46,7 @@ class BatchRequest(BaseModel):
 class ScheduledTask(BaseModel):
     """Scheduled task — run after a delay."""
     task: Task
-    delay_seconds: int = 5
+    delay_seconds: int = Field(5, ge=0)
 
 
 # ─── Task Executors ───────────────────────────────────────────────────────────
@@ -55,8 +55,8 @@ async def execute_task(task: Task, input_data: Dict[str, Any] = {}) -> Dict[str,
     """Execute a task based on its type. Accepts input_data for chaining."""
     task_type = task.task_type.lower()
 
-    # Merge input_data into payload for chaining support
-    payload = {**task.payload, **input_data}
+    # the task's own payload wins over the previous step's output
+    payload = {**input_data, **task.payload}
 
     # EMAIL TASK
     if task_type == "email":
@@ -106,7 +106,7 @@ async def execute_task(task: Task, input_data: Dict[str, Any] = {}) -> Dict[str,
     # MATH TASK
     elif task_type == "math":
         operation = payload.get("operation", "add")
-        a = float(payload.get("a", payload.get("result", 0)))
+        a = float(payload.get("a", payload.get("output", 0)))
         b = float(payload.get("b", 0))
         if operation == "add":
             result = a + b
@@ -195,6 +195,7 @@ async def chain_tasks(chained: ChainedTask):
     started_at = datetime.now().isoformat()
     chain_log = []
     current_input = {}
+    last_result = {}
 
     for i, task in enumerate(chained.tasks):
         task_id = str(uuid.uuid4())
@@ -207,8 +208,9 @@ async def chain_tasks(chained: ChainedTask):
                 "status": "success",
                 "output": result
             })
-            # Pass output to next task as input
-            current_input = result
+            # pass only the output value, so the next task keeps its own settings
+            last_result = result
+            current_input = {"output": result["output"]} if "output" in result else {}
 
         except Exception as e:
             chain_log.append({
@@ -221,14 +223,17 @@ async def chain_tasks(chained: ChainedTask):
             # Stop chain on failure
             break
 
+    completed = len([t for t in chain_log if t["status"] == "success"])
     log = {
         "chain_id": chain_id,
+        "task_type": "chain",
+        "status": "success" if completed == len(chained.tasks) else "failed",
         "total_tasks": len(chained.tasks),
-        "completed_tasks": len([t for t in chain_log if t["status"] == "success"]),
+        "completed_tasks": completed,
         "started_at": started_at,
         "completed_at": datetime.now().isoformat(),
         "chain_log": chain_log,
-        "final_output": current_input
+        "final_output": last_result
     }
     task_logs[chain_id] = log
     return log
@@ -265,11 +270,14 @@ async def batch_execute(batch: BatchRequest):
 
     results = await asyncio.gather(*[run_single(task, i) for i, task in enumerate(batch.tasks)])
 
+    failed_count = len([r for r in results if r["status"] == "failed"])
     log = {
         "batch_id": batch_id,
+        "task_type": "batch",
+        "status": "success" if failed_count == 0 else "failed",
         "total_tasks": len(batch.tasks),
-        "successful": len([r for r in results if r["status"] == "success"]),
-        "failed": len([r for r in results if r["status"] == "failed"]),
+        "successful": len(results) - failed_count,
+        "failed": failed_count,
         "started_at": started_at,
         "completed_at": datetime.now().isoformat(),
         "results": list(results)
@@ -389,7 +397,7 @@ def get_stats():
     # Break down by task type
     breakdown = {}
     for log in logs:
-        task_type = log.get("task_type", log.get("chain_id") and "chain" or "batch")
+        task_type = log.get("task_type", "unknown")
         if task_type not in breakdown:
             breakdown[task_type] = {"total": 0, "successful": 0, "failed": 0}
         breakdown[task_type]["total"] += 1
