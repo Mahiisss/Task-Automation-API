@@ -1,5 +1,7 @@
 # Task Automation API Service 🤖
 
+![Tests](https://github.com/Mahiisss/Task-Automation-API/actions/workflows/tests.yml/badge.svg)
+
 A Python-based REST API service for automated task execution with webhook triggers, task chaining, batch execution, scheduling, retry mechanisms, monitoring, and structured error handling.
 
 Built with **FastAPI**, this service demonstrates real-world automation concepts — event-driven workflows, parallel execution, and reliability monitoring.
@@ -156,7 +158,7 @@ Real-time pipeline health monitoring via `/tasks/stats`:
 
 ```bash
 # Clone the repo
-git clone <your-repo-url>
+git clone https://github.com/Mahiisss/Task-Automation-API
 cd Task-Automation-API
 
 # Create virtual environment
@@ -165,7 +167,7 @@ venv\Scripts\activate        # Windows
 source venv/bin/activate     # Mac/Linux
 
 # Install dependencies
-pip install fastapi uvicorn pydantic httpx
+pip install -r requirements.txt
 
 # Run the server
 uvicorn main:app --reload --port 8001
@@ -173,6 +175,32 @@ uvicorn main:app --reload --port 8001
 
 Server runs at: `http://localhost:8001`
 API docs at: `http://localhost:8001/docs`
+
+---
+
+## ✅ Testing
+
+The project has **59 automated tests** with **100% code coverage**, written with pytest.
+GitHub Actions runs them on every push (Python 3.10 and 3.12).
+
+```bash
+pip install -r requirements-dev.txt
+pytest                                        # run all tests
+pytest --cov=main --cov-report=term-missing   # with coverage report
+```
+
+| Area | What the tests check |
+|------|----------------------|
+| Task types | Every operation of `data_transform`, `math`, `email` and `api_call`, plus divide by zero, bad input and unknown types |
+| API calls | GET and POST, network errors and non-JSON replies, using a mocked HTTP server (no real internet calls) |
+| Retry logic | Number of attempts, 1-second wait between attempts, recovery when a later attempt succeeds, input validation |
+| Workflows | Chaining (output passed between steps, stops on failure), parallel batch execution, scheduling, webhook triggers |
+| Logs and stats | Logging of every task, chain and batch; success rate and per-type breakdown |
+
+**Bugs found by the tests and fixed:**
+- Chaining: a step's output overwrote the next task's own settings (add 2+3, then multiply by 10, returned 5 instead of 50)
+- `/tasks/stats` counted successful chains and batches as neither success nor failure
+- `retry_count: 0` was accepted, so the task never ran
 
 ---
 
@@ -365,6 +393,7 @@ Response / Webhook callback
 - Execution logging and monitoring
 - Background task processing
 - Pipeline health stats and QA tooling
+- Automated testing with pytest (100% coverage) and CI on every push
 
 ---
 
@@ -388,3 +417,4 @@ Response / Webhook callback
 | HTTP Client | httpx |
 | Async Engine | asyncio |
 | Server | Uvicorn |
+| Testing | pytest, pytest-cov, GitHub Actions |
