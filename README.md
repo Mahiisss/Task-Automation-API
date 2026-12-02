@@ -2,7 +2,7 @@
 
 ![Tests](https://github.com/Mahiisss/Task-Automation-API/actions/workflows/tests.yml/badge.svg)
 
-A Python-based REST API service for automated task execution with webhook triggers, task chaining, batch execution, scheduling, retry mechanisms, monitoring, and structured error handling.
+A Python-based REST API service for automated task execution with webhook triggers, task chaining, batch execution, scheduling, retry mechanisms, monitoring, and structured error handling — secured with JWT login, role-based access and per-user data isolation.
 
 Built with **FastAPI**, this service demonstrates real-world automation concepts — event-driven workflows, parallel execution, and reliability monitoring.
 
@@ -87,6 +87,7 @@ Result logged
 
 ### 🔹 Webhook Trigger ⚡
 Tasks can be triggered via webhook — enabling fully **event-driven automation**.
+The caller must send the shared secret in the `X-Webhook-Secret` header (see [Authentication](#-authentication--roles)).
 
 ```
 External system sends HTTP request to webhook URL
@@ -137,20 +138,58 @@ Real-time pipeline health monitoring via `/tasks/stats`:
 
 ---
 
+## 🔐 Authentication & Roles
+
+Every route except the health check needs a login token.
+
+1. `POST /auth/login` with a username and password returns a signed **JWT** (HS256, 60-minute expiry).
+2. Send it on every request: `Authorization: Bearer <token>`.
+
+| Role | Run tasks (execute, chain, batch, schedule) | Read logs and stats | Clear logs |
+|------|:---:|:---:|:---:|
+| `admin` | ✅ | All users | ✅ |
+| `operator` | ✅ | **Own tasks only** | ❌ |
+| `auditor` | ❌ | All users (read-only) | ❌ |
+
+**Demo users** (for local testing only):
+
+| Username | Password | Role |
+|----------|----------|------|
+| `admin` | `admin123` | admin |
+| `alice` | `alice123` | operator |
+| `bob` | `bob123` | operator |
+| `auditor` | `auditor123` | auditor |
+
+**How it is protected**
+
+| Risk | Protection |
+|------|-----------|
+| Password theft from memory | Passwords are kept only as salted PBKDF2-SHA256 hashes, never returned by the API |
+| Password guessing | 5 failed logins lock that username for 15 minutes (`429` with `Retry-After`) |
+| Finding valid usernames | Wrong username and wrong password give the same `401` message and take the same time |
+| Forged or edited tokens | Signature checked on every request; only HS256 is accepted (`alg: none` is refused) |
+| Old tokens | Tokens expire; a token is refused if its user no longer exists or no longer has that role |
+| Reading other people's data | Operators only see their own logs and stats; another user's log answers `404`, so its id isn't even confirmed |
+| Fake webhook calls | `/webhook/trigger` needs the shared `X-Webhook-Secret` (compared in constant time); without `WEBHOOK_SECRET` set it is switched off |
+
+---
+
 ## 🔗 API Endpoints
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/` | Health check |
-| POST | `/tasks/execute` | Execute a single task immediately |
-| POST | `/tasks/chain` | Chain tasks — output flows to next task |
-| POST | `/tasks/batch` | Run multiple tasks in parallel |
-| POST | `/tasks/schedule` | Schedule a task after X seconds |
-| POST | `/webhook/trigger` | Trigger task via webhook (background) |
-| GET | `/tasks/logs` | Get all execution logs |
-| GET | `/tasks/logs/{task_id}` | Get specific task log |
-| GET | `/tasks/stats` | Get pipeline health stats |
-| DELETE | `/tasks/logs` | Clear all logs (for QA/testing) |
+| Method | Endpoint | Description | Who can use it |
+|--------|----------|-------------|----------------|
+| GET | `/` | Health check | Public |
+| POST | `/auth/login` | Log in, get a Bearer token | Public (lockout after 5 failures) |
+| GET | `/auth/me` | Who the token belongs to | Any logged-in user |
+| POST | `/tasks/execute` | Execute a single task immediately | admin, operator |
+| POST | `/tasks/chain` | Chain tasks — output flows to next task | admin, operator |
+| POST | `/tasks/batch` | Run multiple tasks in parallel | admin, operator |
+| POST | `/tasks/schedule` | Schedule a task after X seconds | admin, operator |
+| POST | `/webhook/trigger` | Trigger task via webhook (background) | Callers with `X-Webhook-Secret` |
+| GET | `/tasks/logs` | Get execution logs | All roles (operators: own only) |
+| GET | `/tasks/logs/{task_id}` | Get specific task log | All roles (operators: own only) |
+| GET | `/tasks/stats` | Get pipeline health stats | All roles (operators: own only) |
+| DELETE | `/tasks/logs` | Clear all logs (for QA/testing) | admin |
 
 ---
 
@@ -169,9 +208,16 @@ source venv/bin/activate     # Mac/Linux
 # Install dependencies
 pip install -r requirements.txt
 
+# Optional settings (PowerShell: $env:JWT_SECRET="..."; Mac/Linux: export JWT_SECRET=...)
+#   JWT_SECRET      signs login tokens; if not set, a random one is made at startup
+#   WEBHOOK_SECRET  turns on /webhook/trigger; callers send it as X-Webhook-Secret
+#   TOKEN_MINUTES   token lifetime (default 60)
+
 # Run the server
 uvicorn main:app --reload --port 8001
 ```
+
+In the API docs, log in with `POST /auth/login`, then click **Authorize** and paste the `access_token`.
 
 Server runs at: `http://localhost:8001`
 API docs at: `http://localhost:8001/docs`
@@ -180,7 +226,7 @@ API docs at: `http://localhost:8001/docs`
 
 ## ✅ Testing
 
-The project has **59 automated tests** with **100% code coverage**, written with pytest.
+The project has **127 automated tests** with **100% code coverage**, written with pytest.
 GitHub Actions runs them on every push (Python 3.10 and 3.12).
 
 ```bash
@@ -196,6 +242,14 @@ pytest --cov=main --cov-report=term-missing   # with coverage report
 | Retry logic | Number of attempts, 1-second wait between attempts, recovery when a later attempt succeeds, input validation |
 | Workflows | Chaining (output passed between steps, stops on failure), parallel batch execution, scheduling, webhook triggers |
 | Logs and stats | Logging of every task, chain and batch; success rate and per-type breakdown |
+| Login | Each demo user logs in; wrong password and unknown user give the same answer; missing and oversized fields; passwords stored only as salted hashes |
+| Lockout | Locks after 5 failures (not 4), unlocks after 15 minutes, resets after a good login, one user's lock doesn't affect others |
+| Tokens | Every protected route refuses no token; malformed headers, expired tokens, wrong signing secret, `alg: none`, a role edited inside a real token, missing claims, deleted users and changed roles are all refused |
+| Roles | Full permission matrix for admin, operator and auditor; a refused action changes nothing |
+| Data isolation | Operators can't read each other's logs (404), log lists and stats are filtered per user, every log records who ran it |
+| Webhook security | Missing, empty and wrong secrets refused; a user token is not enough; webhook switched off when no secret is set |
+
+The security tests were checked by breaking the code on purpose (removing the role check, the lockout, the ownership filter, the webhook secret check, allowing `alg: none`): each change made tests fail.
 
 **Bugs found by the tests and fixed:**
 - Chaining: a step's output overwrote the next task's own settings (add 2+3, then multiply by 10, returned 5 instead of 50)
@@ -205,6 +259,24 @@ pytest --cov=main --cov-report=term-missing   # with coverage report
 ---
 
 ## 🧪 Example Requests
+
+### Log In
+```json
+POST /auth/login
+{"username": "alice", "password": "alice123"}
+```
+**Response:**
+```json
+{
+  "access_token": "eyJhbGciOiJIUzI1NiIs...",
+  "token_type": "bearer",
+  "expires_in": 3600,
+  "role": "operator"
+}
+```
+All the requests below need the header `Authorization: Bearer <access_token>`.
+
+---
 
 ### Single Task
 ```json
@@ -223,6 +295,7 @@ POST /tasks/execute
 {
   "task_id": "3ae0e682-acf0-45f2-b95b-78724b7d01f5",
   "task_type": "data_transform",
+  "owner": "alice",
   "status": "success",
   "started_at": "2026-04-03T12:56:55.028521",
   "completed_at": "2026-04-03T12:56:55.029522",
@@ -357,6 +430,11 @@ Client / Webhook
 FastAPI REST API
       ↓
 ┌─────────────────────────────────────┐
+│  Auth: JWT + role check             │
+│  (webhook: shared secret)           │
+└─────────────────────────────────────┘
+      ↓
+┌─────────────────────────────────────┐
 │         Task Router                 │
 │  (identifies task type from request)│
 └─────────────────────────────────────┘
@@ -373,7 +451,7 @@ FastAPI REST API
       ↓
 ┌─────────────────────────────────────┐
 │       Execution Logger              │
-│  (task_id, timestamps, status)      │
+│ (task_id, owner, timestamps, status)│
 └─────────────────────────────────────┘
       ↓
 Response / Webhook callback
@@ -384,6 +462,8 @@ Response / Webhook callback
 ## 🧠 What This Project Demonstrates
 
 - Python-based REST API development (FastAPI)
+- JWT authentication, role-based access control and per-user data isolation
+- Security testing: forged/expired/tampered tokens, permission matrix, brute-force lockout
 - Event-driven automation with webhook triggers
 - Task chaining — data flows between tasks automatically
 - Parallel batch execution using asyncio
@@ -401,7 +481,7 @@ Response / Webhook callback
 
 - Persistent storage (MongoDB/PostgreSQL) for logs
 - Task priority queue
-- Authentication and API keys
+- Users stored in a database instead of demo users in code
 - Real-time monitoring dashboard
 - Cron-based scheduling
 - Integration with visual workflow builders
@@ -414,7 +494,8 @@ Response / Webhook callback
 |-------|-----------|
 | Backend Framework | Python, FastAPI |
 | Data Validation | Pydantic |
+| Auth | PyJWT (HS256), PBKDF2-SHA256 password hashing |
 | HTTP Client | httpx |
 | Async Engine | asyncio |
 | Server | Uvicorn |
-| Testing | pytest, pytest-cov, GitHub Actions |
+| Testing | pytest, pytest-cov, GitHub Actions |

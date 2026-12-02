@@ -10,7 +10,7 @@ from conftest import task
 def test_root_is_running(client):
     r = client.get("/")
     assert r.status_code == 200
-    assert r.json()["version"] == "2.0.0"
+    assert r.json()["version"] == "2.1.0"
 
 
 # ─── data_transform ───────────────────────────────────────────────────────────

@@ -5,7 +5,7 @@ import time
 import pytest
 
 import main
-from conftest import task
+from conftest import auth_headers, task
 
 
 # ─── chaining ─────────────────────────────────────────────────────────────────
@@ -87,7 +87,9 @@ def test_batch_runs_in_parallel(monkeypatch):
 
     monkeypatch.setattr(main, "execute_task", slow_task)
     start = time.perf_counter()
-    body = TestClient(main.app).post("/tasks/batch", json={"tasks": [task("email")] * 5}).json()
+    body = TestClient(main.app, headers=auth_headers("admin")).post(
+        "/tasks/batch", json={"tasks": [task("email")] * 5}
+    ).json()
     elapsed = time.perf_counter() - start
     assert body["successful"] == 5
     assert elapsed < 0.8, f"took {elapsed:.2f}s, looks like tasks ran one by one"
